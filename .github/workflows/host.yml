@@ -1,0 +1,21 @@
+name: host build
+
+# The host build is where the engine is debugged, and until now it only
+# compiled on a Mac. This job is the thing that keeps it honest: same engine
+# sources as the camera, built with plain cc on Linux, followed by the
+# engine's own consistency checks.
+on:
+  push:
+  pull_request:
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the host driver
+        run: make -C src
+
+      - name: Engine selftest
+        run: ./src/filmdev selftest

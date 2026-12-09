@@ -26,6 +26,14 @@
 #include <sys/mount.h>
 #include <errno.h>
 
+#if defined(__linux__)
+/* Not reachable through <sys/mount.h> off Darwin: statfs lives in <sys/vfs.h>
+ * and strcasecmp in <strings.h>. Without these the host build stops at
+ * "storage size of 'sfs' isn't known". */
+#include <sys/vfs.h>
+#include <strings.h>
+#endif
+
 static void log_cb(void *ctx, const char *msg)
 {
     (void)ctx;
@@ -1045,6 +1053,26 @@ static int check_fir(const char *path)
  * FAT16 card, so a modern card may not be readable -- you need the update
  * to read the card that holds the update.
  */
+#if defined(__linux__)
+/* Linux's statfs has f_type, not the BSD f_fstypename. Map the magic numbers
+ * this tool actually cares about: the card check only needs to answer
+ * "FAT or not" and "exFAT or not". */
+static const char *fs_name(const struct statfs *s)
+{
+    switch ((unsigned long)s->f_type) {
+    case 0x4d44UL:      return "msdos/fat";
+    case 0x2011bab0UL:  return "exfat";
+    case 0xef53UL:      return "ext2/ext3/ext4";
+    case 0x9123683eUL:  return "btrfs";
+    case 0x01021994UL:  return "tmpfs";
+    default:            return "unknown";
+    }
+}
+#define SE_FSNAME(s) fs_name(s)
+#else
+#define SE_FSNAME(s) ((s)->f_fstypename)
+#endif
+
 static int check_card(const char *root)
 {
     DIR *d = opendir(root);
@@ -1058,8 +1086,9 @@ static int check_card(const char *root)
     printf("%s\n\n", root);
 
     if (statfs(root, &sfs) == 0) {
+        const char *fsn = SE_FSNAME(&sfs);
         double gb = (double)sfs.f_blocks * (double)sfs.f_bsize / 1073741824.0;
-        printf("  filesystem      : %s\n", sfs.f_fstypename);
+        printf("  filesystem      : %s\n", fsn);
         printf("  card size       : %.2f GB\n", gb);
         if (gb > 2.0) {
             printf("                    <- LARGER THAN 2 GB.\n"
@@ -1069,11 +1098,12 @@ static int check_card(const char *root)
                    "                       Use a 2 GB or smaller card for the update.\n");
             problems++;
         }
-        if (strstr(sfs.f_fstypename, "msdos") == NULL &&
-            strstr(sfs.f_fstypename, "exfat") == NULL) {
+        if (strstr(fsn, "msdos") == NULL &&
+            strstr(fsn, "fat") == NULL &&
+            strstr(fsn, "exfat") == NULL) {
             printf("                    <- not a FAT filesystem; the camera cannot read it\n");
             problems++;
-        } else if (strstr(sfs.f_fstypename, "exfat") != NULL) {
+        } else if (strstr(fsn, "exfat") != NULL) {
             printf("                    <- exFAT. This camera needs FAT16/FAT32.\n");
             problems++;
         }

@@ -114,6 +114,7 @@ se_err se_develop(const se_cr2_info *info, const se_raw_src *src,
     se_err    rc;
     int       scale = opts->scale < 1 ? 1 : opts->scale;
     int       aw, ah;
+    int       out_top, out_h;              /* the window, in output rows */
     int       halo, bstride, band_rows_max, stage_rows;
     int       xh_l, xh_r, xoff, bvalid;
     int       y0, last_pct = -1;
@@ -121,6 +122,27 @@ se_err se_develop(const se_cr2_info *info, const se_raw_src *src,
     if (scale != 1 && scale != 2 && scale != 4) return SE_E_UNSUPPORTED;
 
     se_develop_out_size(info, scale, &aw, &ah);
+
+    /*
+     * The framing window, mapped into output rows. At scale 1 active rows
+     * and output rows are the same thing; a binned mode snaps the edges to
+     * the bin grid -- the first output row is the one holding win.top and
+     * the last is the one holding the window's final row -- so no window
+     * row is ever dropped for the sake of alignment. That costs at most one
+     * output row of slack at scale 2, and the camera renders at scale 1.
+     *
+     * A window that does not fit the frame is ignored rather than clamped:
+     * native 3:2 beats a crop that silently starts in the wrong place.
+     */
+    out_top = 0;
+    out_h   = ah;
+    if (opts->aspect.height > 0 && opts->aspect.top >= 0 &&
+        opts->aspect.top + opts->aspect.height <= info->active_height) {
+        int a_end = opts->aspect.top + opts->aspect.height;
+        out_top = opts->aspect.top / scale;
+        out_h   = (a_end + scale - 1) / scale - out_top;
+        if (out_top + out_h > ah) out_h = ah - out_top;
+    }
 
     /*
      * Halo columns only exist if the active area is inset from the raw
@@ -184,8 +206,20 @@ se_err se_develop(const se_cr2_info *info, const se_raw_src *src,
         if (rc != SE_OK) return rc;
     }
 
-    for (y0 = 0; y0 < ah; y0 += SE_BAND_ROWS) {
-        int nrows = SE_MIN(SE_BAND_ROWS, ah - y0);
+    /*
+     * Bands are SE_BAND_ROWS output rows on the frame's own grid, so the
+     * walk starts at the band holding the window's first row and every band
+     * above it is skipped without developing anything. Rows above the window
+     * inside that first band are demosaiced but never graded or written: at
+     * most 7 rows, and keeping the grid aligned is what makes a cropped
+     * frame pixel-identical to the same rows of a full-frame render (the
+     * demosaic is a fixed 5x5 filter, so band placement cannot move a
+     * pixel). Nothing is allocated for the rows outside the window.
+     */
+    for (y0 = (out_top / SE_BAND_ROWS) * SE_BAND_ROWS; y0 < out_top + out_h;
+         y0 += SE_BAND_ROWS) {
+        int nrows = SE_MIN(SE_BAND_ROWS, out_top + out_h - y0);
+        int r0 = (y0 < out_top) ? out_top - y0 : 0;   /* rows above the window */
         int i, r, x;
         int phase;
         int band_rows = nrows * scale + 2 * halo;
@@ -232,6 +266,15 @@ se_err se_develop(const se_cr2_info *info, const se_raw_src *src,
          * The CFA phase of output row 0 of this band. Reflection above can
          * flip the parity of the halo rows, but never of the output rows,
          * so this stays exact.
+         *
+         * It is derived from the band's own first active row, which is why a
+         * framing window needs nothing here: the rows that are actually kept
+         * follow by parity from the band's first row, whatever row the
+         * window starts on. Taking the phase from the sensor's crop origin
+         * instead -- info->cfa_phase, the phase of the frame's own first row
+         * -- demosaics the window with R and B swapped (measured on a 1.66
+         * window starting on an odd row: every row differs, not just the
+         * top), and no dimension check catches it.
          */
         phase = (((info->crop_top + ay_lo) & 1) << 1) | (info->crop_left & 1);
 
@@ -242,7 +285,7 @@ se_err se_develop(const se_cr2_info *info, const se_raw_src *src,
             se_bin_band(band, bstride, xoff, aw, nrows, phase, scale, rgb);
 
         /* --- 3..6. colour, encode, look, dither ------------------------- */
-        for (r = 0; r < nrows; r++) {
+        for (r = r0; r < nrows; r++) {
             uint16_t *row  = rgb + (size_t)r * aw * 3;
             uint8_t  *out8 = rgb8 + (size_t)r * aw * 3;
             const uint8_t *dr = g_dither[(y0 + r) & 7];
@@ -286,14 +329,15 @@ se_err se_develop(const se_cr2_info *info, const se_raw_src *src,
         }
 
         if (opts->rows) {
-            if (opts->rows(opts->rows_ctx, rgb8, nrows, aw) != 0) return SE_E_IO;
+            if (opts->rows(opts->rows_ctx, rgb8 + (size_t)r0 * aw * 3,
+                           nrows - r0, aw) != 0) return SE_E_IO;
         } else {
-            rc = se_jpeg_write_rows(jpg, rgb8, nrows);
+            rc = se_jpeg_write_rows(jpg, rgb8 + (size_t)r0 * aw * 3, nrows - r0);
             if (rc != SE_OK) return rc;
         }
 
         {
-            int pct = (y0 + nrows) * 100 / ah;
+            int pct = (y0 + nrows - out_top) * 100 / out_h;
             if (pct != last_pct) { se_progress("develop", pct); last_pct = pct; }
         }
     }

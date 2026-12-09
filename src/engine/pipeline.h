@@ -19,6 +19,7 @@
 #define SE_PIPELINE_H
 
 #include "se.h"
+#include "aspect.h"
 #include "cr2.h"
 #include "lut.h"
 #include "jpeg_enc.h"
@@ -42,6 +43,19 @@ typedef struct {
      * of the pixels AND no 5x5 filter on any of them.
      */
     int   scale;
+    /*
+     * The framing window, in ACTIVE rows -- the space
+     * se_aspect_window_of() and se_cr2_info::active_height both use.
+     * `height <= 0` means the full frame: that is what se_dev_opts_default()
+     * leaves, and what every caller that does not care about framing gets.
+     *
+     * A window is a row crop. The full width is always developed, and the
+     * band walk spends no work on the rows outside it. A window that does
+     * not fit the frame is ignored rather than clamped, so a bad ratio
+     * falls back to native 3:2 -- the same rule se_aspect_window_of()
+     * follows with its -1.
+     */
+    se_aspect_window aspect;
     float exposure_ev;     /* digital push/pull before the look           */
     int   jpeg_quality;    /* 1..100                                      */
     int   dither;          /* 1 = ordered dither on the 16->8 step        */

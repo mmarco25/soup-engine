@@ -1,0 +1,10 @@
+=== 2026-12-09T21:43:05+00:00
+make: Entering directory '/home/mmarco/XHacks/soup-engine/src'
+  61793	      0	   8468	  70261	  11275	(TOTALS)
+make: Leaving directory '/home/mmarco/XHacks/soup-engine/src'
+arm rc=0
+  and card/AUTOEXEC.BIN are already built. See BUILDING.md.
+make: *** [Makefile:108: payload] Error 1
+make: Leaving directory '/home/mmarco/XHacks/soup-engine/src'
+payload rc=0
+70764 /home/mmarco/XHacks/soup-engine/src/ml/payload/soupeng.bin

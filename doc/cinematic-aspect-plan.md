@@ -1,6 +1,6 @@
-# Kinetic aspect ratio — implementation plan and hand-off
+# Cinematic aspect ratio — implementation plan and hand-off
 
-Branch: **`kinetic-aspect-ratio`** (based on `master`). Repo: `mmarco25/soup-engine`.
+Branch: **`cinematic-aspect-ratio`** (based on `master`). Repo: `mmarco25/soup-engine`.
 
 This file is the restart point. If a session begins cold, read this and `doc/half-frame-payload.md`, then continue at the lowest unfinished commit below.
 

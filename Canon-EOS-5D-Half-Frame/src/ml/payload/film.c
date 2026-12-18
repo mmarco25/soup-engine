@@ -3427,9 +3427,48 @@ static void out_path_for(const char *cr2, char *out, size_t n)
     str_copy(out, n, cr2);
     l = strlen(out);
     if (l > 4) {
-        if (g_hf_mode_enabled)
-            str_copy(out + l - 4, n - (l - 4), ".HF.JPG");
-        else
+        if (g_hf_mode_enabled) {
+            /*
+             * See filmHF.c: an eleven-character stem puts the file in the
+             * directory as a long-filename entry, and a 5D's playback scan
+             * ignores those, so the body never counts the output at all.
+             * HFB_nnnn.JPG is the same number under a different four-character
+             * prefix -- DCF's eight-dot-three form -- which keeps the number,
+             * so already_done() stays a pure function of the source path.
+             */
+            /*
+             * The body's playback index needs its own prefix. HFB_1565.JPG is a
+             * valid 8.3 DCF name and is still invisible -- measured -- where
+             * IMG_9003.JPG was counted. So the output keeps IMG_ and takes a
+             * different number instead: the pair's number plus 8000. That keeps
+             * already_done() a pure formula, with no index file to maintain.
+             */
+            if (l > 12 && out[l - 12] == 'I' && out[l - 9] == '_') {
+                unsigned num = 0;
+                int k = 0;
+                for (k = 4; k < 8; k++) {
+                    char c = out[l - 12 + k];
+                    if (c < '0' || c > '9') break;
+                    num = num * 10u + (unsigned)(c - '0');
+                }
+                if (k == 8 && num < 2000u) {
+                    num += 8000u;
+                    out[l - 12 + 4] = (char)('0' + (num / 1000u) % 10u);
+                    out[l - 12 + 5] = (char)('0' + (num / 100u) % 10u);
+                    out[l - 12 + 6] = (char)('0' + (num / 10u) % 10u);
+                    out[l - 12 + 7] = (char)('0' + num % 10u);
+                } else {
+                    se_note("[HALF-FRAME] odd frame number, keeping the long name");
+                    str_copy(out + l - 4, n - (l - 4), ".HF.JPG");
+                    return;
+                }
+            } else {
+                se_note("[HALF-FRAME] name shape not recognised, keeping the long name");
+                str_copy(out + l - 4, n - (l - 4), ".HF.JPG");
+                return;
+            }
+            str_copy(out + l - 4, n - (l - 4), ".JPG");
+        } else
             str_copy(out + l - 4, n - (l - 4), ".FLM.JPG");
     }
 }

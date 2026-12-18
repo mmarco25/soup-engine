@@ -305,7 +305,7 @@ def main():
           % (STUB_ADDR, end, len(stub), STUB_LIMIT - end))
     print("  gui hook  0x%08X -> 0x%08X (was 0x%08X)"
           % (GUI_BL_SITE, syms["se_hook"], GUI_HANDLER))
-    print("  screen    ours: TRASH opens it. We ASK Canon for the panel -- a")
+    print("  screen    ours: JUMP opens it. We ASK Canon for the panel -- a")
     print("            fake MENU press, the way ML's menu_open does at")
     print("            0x0098728C -- and never touch TurnOnDisplay or")
     print("            ShowBitmap. The palette is reasserted before every")

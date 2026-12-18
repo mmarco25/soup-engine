@@ -3106,10 +3106,24 @@ static se_err develop_one(const char *cr2_path, const char *out_path,
 /* ===================================================================== */
 
 /*
- * A frame is "done" when a .FLM.JPG sits beside it, so the record of what
- * has been developed lives on the card rather than in memory. That survives
- * a battery change, costs nothing to maintain, and means the watcher and a
- * full sweep are the same operation looking at different sets of files.
+ * A frame is "done" when its half-frame output sits beside it, so the record
+ * of what has been developed lives on the card rather than in memory. That
+ * survives a battery change, costs nothing to maintain, and means the watcher
+ * and a full sweep are the same operation looking at different sets of files.
+ *
+ * The output name must be 8.3, which is why it is not simply the source name
+ * with ".HF.JPG" swapped onto the end. IMG_1557.HF.JPG has an eleven-character
+ * stem, so the camera's directory scan files it as a long-filename entry and
+ * the body never counts it at all -- measured on a 5D, 2026-12-18: with both
+ * files on one card the playback counter read 5 of 7, and the two it ignored
+ * were the two long names.
+ *
+ * HFB_1557.JPG is the same number under a different four-character prefix.
+ * DCF's filename form is a four-character prefix, a four-digit number and a
+ * three-character extension -- exactly eight dot three -- so this needs no
+ * long-name entry. Keeping the number means already_done() stays a pure
+ * function of the source path: no index file to maintain, and the record
+ * still lives on the card.
  */
 static void out_path_for(const char *cr2, char *out, size_t n)
 {
@@ -3117,10 +3131,43 @@ static void out_path_for(const char *cr2, char *out, size_t n)
     str_copy(out, n, cr2);
     l = strlen(out);
     if (l > 4) {
-        if (g_hf_mode_enabled)
-            str_copy(out + l - 4, n - (l - 4), ".HF.JPG");
-        else
+        if (g_hf_mode_enabled) {
+            /*
+             * ".../IMG_nnnn.CR2" -> ".../HFB_nnnn.JPG". The stem is the eight
+             * characters before the extension, so its first three can be
+             * overwritten in place. Anything that does not match that shape
+             * keeps the old long name: an invisible file is a nuisance, but
+             * a name that collides with the camera's own JPEG is a loss.
+             */
+            if (l > 12 && out[l - 12] == 'I' && out[l - 9] == '_') {
+                unsigned num = 0;
+                int k = 0;
+                for (k = 4; k < 8; k++) {
+                    char c = out[l - 12 + k];
+                    if (c < '0' || c > '9') break;
+                    num = num * 10u + (unsigned)(c - '0');
+                }
+                if (k == 8 && num < 2000u) {
+                    num += 8000u;
+                    out[l - 12 + 4] = (char)('0' + (num / 1000u) % 10u);
+                    out[l - 12 + 5] = (char)('0' + (num / 100u) % 10u);
+                    out[l - 12 + 6] = (char)('0' + (num / 10u) % 10u);
+                    out[l - 12 + 7] = (char)('0' + num % 10u);
+                } else {
+                    se_note("[HALF-FRAME] odd frame number, keeping the long name");
+                    str_copy(out + l - 4, n - (l - 4), ".HF.JPG");
+                    return;
+                }
+            } else {
+                se_note("[HALF-FRAME] name shape not recognised, keeping the long name");
+                str_copy(out + l - 4, n - (l - 4), ".HF.JPG");
+                return;
+            }
+            str_copy(out + l - 4, n - (l - 4), ".JPG");
+            str_copy(out + l - 4, n - (l - 4), ".JPG");
+        } else {
             str_copy(out + l - 4, n - (l - 4), ".FLM.JPG");
+        }
     }
 }
 

@@ -32,9 +32,19 @@ In Full-Frame Mode:
 ```
 
 ---
-## 🚀 What is New in Version 60
+## 🚀 What is New in Version 61
 
-| Feature Area | Original Upstream Beta State | Version 60 State (`half-frame-5d`) |
+**Version 61 renames the diptych output from `IMG_nnnn.HF.JPG` to `HFB_nnnn.JPG`, because the camera was
+not counting the old name at all.** An eleven-character stem puts the file into the directory as a
+long-filename entry, and a 5D's playback scan ignores those entirely. Measured on the camera: seven files
+in `DCIM/100EOS5D`, the counter read 5 of 7, and the two it never counted were exactly the two long names
+(`IMG_9001.HF.JPG` and `IMG_9002.HF.JPG`) while the 8.3-named pair beside them was enumerated.
+
+`HFB_1557.JPG` is the same number under a different four-character prefix — DCF's eight-dot-three form, so
+no long-name entry is needed. Keeping the number means the "a frame is done when its output sits beside it"
+check stays a pure function of the source path: the record still lives on the card, with no index to keep.
+
+| Feature Area | Original Upstream Beta State | Version 61 State (`half-frame-5d`) |
 | :--- | :--- | :--- |
 | **Capture Geometry** |  Single 3:2 full-frame capture only. |  **Dual-Mode**: Full-Frame (3:2) or Half-Frame Diptych (paired 3:4 portrait slices stitched into 3:2). |
 | **Workflow Timing** |  Forced auto-development after each frame (\~18s or more). |  **Analog Roll Workflow**: Zero capture delay (`se_auto_on = 0`); shoot your roll freely and batch develop when ready. |

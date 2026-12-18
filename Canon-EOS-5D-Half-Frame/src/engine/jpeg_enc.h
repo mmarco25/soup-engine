@@ -1,9 +1,10 @@
 /*
  * jpeg_enc.h - baseline JPEG encoder, streaming and integer-only.
  *
- * Writes 4:4:4 baseline sequential JPEG. Rows are pushed in 8-line strips
- * so the encoder never holds more than one MCU row, which is what lets the
- * whole pipeline run in a band rather than a frame.
+ * Writes 4:2:2 baseline sequential JPEG: luma at full horizontal
+ * resolution, chroma subsampled 2:1, giving a 16x8 MCU. Rows are pushed in
+ * 8-line strips so the encoder never holds more than one MCU row, which is
+ * what lets the whole pipeline run in a band rather than a frame.
  *
  * Integer throughout: the IJG "islow" DCT, and reciprocal multiplies in
  * place of divides, because the ARM946E-S has neither an FPU nor a divide

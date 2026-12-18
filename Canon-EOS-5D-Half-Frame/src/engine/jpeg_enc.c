@@ -537,7 +537,15 @@ se_err se_jpeg_begin(se_jpeg *j, int width, int height, int quality,
     jo_u16(j, 2 + (unsigned)sizeof jfif);
     jo_bytes(j, jfif, sizeof jfif);
 
-    /* APP1 EXIF, which must follow immediately */
+    /*
+     * APP1 EXIF, which must follow immediately.
+     *
+     * An IFD1 thumbnail directory was tried here and proven wrong on
+     * hardware: it inflated the block from 340 to 444 bytes, and the 5Dc
+     * then refused to catalogue the file at all -- it never even appeared
+     * in playback. The directories written below are the ones the body
+     * accepts; leave it at 340 bytes.
+     */
     if (exif) {
         int n = build_exif(j->exifbuf, (int)sizeof j->exifbuf, exif, width, height);
         if (n > 0) {
@@ -555,7 +563,21 @@ se_err se_jpeg_begin(se_jpeg *j, int width, int height, int quality,
     jo_byte(j, 0x01);
     for (i = 0; i < 64; i++) jo_byte(j, j->qt[1][g_zigzag[i]]);
 
-    /* SOF0, 4:4:4 */
+    /*
+     * SOF0, 4:2:2.
+     *
+     * Each component's sampling factor byte is H in the high nibble, V in
+     * the low. Chroma is subsampled 2:1 horizontally, so luma samples every
+     * pixel (H=2) while Cb and Cr sample every second pixel (H=1); all three
+     * sample every line (V=1). That makes the MCU 16x8: two luma blocks, one
+     * Cb block and one Cr block.
+     *
+     * 4:2:2 is what a genuine Canon file of this size carries, and it matters
+     * because the 5Dc's playback path rejects 4:4:4 output outright with
+     * "Cannot play back image" while accepting 4:2:2. The entropy coder in
+     * encode_strip() is laid out to match these factors; the two must agree
+     * or the stream decodes to noise.
+     */
     jo_u16(j, 0xffc0);
     jo_u16(j, 8 + 3 * 3);
     jo_byte(j, 8);
@@ -564,8 +586,8 @@ se_err se_jpeg_begin(se_jpeg *j, int width, int height, int quality,
     jo_byte(j, 3);
     for (i = 0; i < 3; i++) {
         jo_byte(j, (uint8_t)(i + 1));
-        jo_byte(j, 0x11);                       /* no subsampling */
-        jo_byte(j, (uint8_t)(i == 0 ? 0 : 1));  /* quant table id */
+        jo_byte(j, (uint8_t)(i == 0 ? 0x21 : 0x11));  /* Y 2x1, chroma 1x1 */
+        jo_byte(j, (uint8_t)(i == 0 ? 0 : 1));        /* quant table id */
     }
 
     emit_dht(j, 0, 0, g_dc_lum_bits, g_dc_lum_val);
@@ -585,39 +607,74 @@ se_err se_jpeg_begin(se_jpeg *j, int width, int height, int quality,
     return j->failed ? SE_E_IO : SE_OK;
 }
 
-/* Encode the 8 rows currently held in j->strip. */
+/*
+ * Encode the 8 rows currently held in j->strip.
+ *
+ * One MCU is 16 pixels wide and 8 tall, matching the 4:2:2 sampling factors
+ * in SOF0: two luma blocks side by side, then one Cb and one Cr block. Luma
+ * is coded at full horizontal resolution; each chroma block covers the same
+ * 16 columns at half resolution, so its 8 samples are the averages of the
+ * eight horizontal pixel pairs.
+ */
 static void encode_strip(se_jpeg *j)
 {
     int w = j->width;
     int mcux, bx, by;
 
-    for (mcux = 0; mcux * 8 < w; mcux++) {
-        int32_t Y[64], Cb[64], Cr[64];
-        int x0 = mcux * 8;
+    for (mcux = 0; mcux * 16 < w; mcux++) {
+        int32_t Y0[64], Y1[64], Cb[64], Cr[64];
+        int x0 = mcux * 16;
 
         for (by = 0; by < 8; by++) {
             const uint8_t *src = j->strip + (size_t)by * w * 3;
+
+            /* Luma, full resolution: two 8-wide blocks per MCU. */
             for (bx = 0; bx < 8; bx++) {
-                int x = x0 + bx;
-                int r, g, b, o = by * 8 + bx;
-                if (x >= w) x = w - 1;           /* replicate the right edge */
-                r = src[x * 3 + 0];
-                g = src[x * 3 + 1];
-                b = src[x * 3 + 2];
+                int xl = x0 + bx;
+                int xr = x0 + 8 + bx;
+                int o  = by * 8 + bx;
+                int r, g, b;
+                if (xl >= w) xl = w - 1;         /* replicate the right edge */
+                if (xr >= w) xr = w - 1;
                 /*
-                 * Rec.601 RGB -> YCbCr in Q16, already level-shifted by -128:
-                 * Y drops the +128 offset, and Cb/Cr are naturally signed.
+                 * Rec.601 RGB -> Y in Q16, already level-shifted by -128.
                  * The +32768 rounds instead of truncating; without it the
                  * arithmetic shift biases every sample half a count low,
                  * which costs real PSNR across the whole frame.
                  */
-                Y [o] = (( 19595 * r + 38470 * g +  7471 * b + 32768) >> 16) - 128;
+                r = src[xl * 3 + 0]; g = src[xl * 3 + 1]; b = src[xl * 3 + 2];
+                Y0[o] = (( 19595 * r + 38470 * g +  7471 * b + 32768) >> 16) - 128;
+                r = src[xr * 3 + 0]; g = src[xr * 3 + 1]; b = src[xr * 3 + 2];
+                Y1[o] = (( 19595 * r + 38470 * g +  7471 * b + 32768) >> 16) - 128;
+            }
+
+            /*
+             * Chroma, one sample per horizontal pixel pair. The Rec.601
+             * matrix is linear, so averaging the pair in R,G,B before
+             * converting is the same as converting each pixel and averaging
+             * the two results -- and it costs one conversion instead of two,
+             * which matters on a core with no hardware multiplier. The +1
+             * rounds the pair average, as the luma path rounds.
+             */
+            for (bx = 0; bx < 8; bx++) {
+                int xa = x0 + 2 * bx;
+                int xb = xa + 1;
+                int o  = by * 8 + bx;
+                int r, g, b;
+                if (xa >= w) xa = w - 1;
+                if (xb >= w) xb = w - 1;
+                r = (src[xa * 3 + 0] + src[xb * 3 + 0] + 1) >> 1;
+                g = (src[xa * 3 + 1] + src[xb * 3 + 1] + 1) >> 1;
+                b = (src[xa * 3 + 2] + src[xb * 3 + 2] + 1) >> 1;
                 Cb[o] =  (-11056 * r - 21712 * g + 32768 * b + 32768) >> 16;
                 Cr[o] =  ( 32768 * r - 27440 * g -  5328 * b + 32768) >> 16;
             }
         }
 
-        encode_block(j, Y,  0, 0, g_dc_lum, g_ac_lum);
+        /* Component order and, within luma, left block then right, as
+         * SOF0's sampling factors require. */
+        encode_block(j, Y0, 0, 0, g_dc_lum, g_ac_lum);
+        encode_block(j, Y1, 0, 0, g_dc_lum, g_ac_lum);
         encode_block(j, Cb, 1, 1, g_dc_chr, g_ac_chr);
         encode_block(j, Cr, 1, 2, g_dc_chr, g_ac_chr);
     }
